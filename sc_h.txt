@@ -1,0 +1,21 @@
+def generate_power_law_graph(n, gamma):
+    degrees = np.random.pareto(gamma - 1, size=n) * n  
+    degrees = degrees.astype(int) + 1 
+    if sum(degrees) % 2 != 0:
+        degrees[0] += 1
+    while max(degrees) > n-1 or sum(degrees) % 2 != 0:
+        degrees = np.random.pareto(gamma - 1, size=n) * n
+        degrees = degrees.astype(int) + 1
+        if sum(degrees) % 2 != 0:
+            degrees[0] += 1
+    G = nx.configuration_model(degrees)
+    G = nx.Graph(G)  
+    G.remove_edges_from(nx.selfloop_edges(G))
+    return G
+
+# Generate graph with 100 nodes, power-law exponent 2.5
+graph = generate_power_law_graph(100, 2.5)
+print("Nodes:", graph.nodes())
+print("Edges:", graph.edges())
+nx.draw(graph, with_labels=True)
+plt.show()

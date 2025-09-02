@@ -1,0 +1,218 @@
+import networkx as nx
+import os 
+import numpy as np 
+import matplotlib.pyplot as plt 
+import pandas as pd 
+from scipy.stats import linregress
+
+def load_graph_auto(file_path):
+    ext = file_path.split('.')[-1].lower()
+    if ext == 'gml':
+        return nx.read_gml(file_path)
+    elif ext == 'csv':
+        return nx.read_edgelist(file_path, delimiter=',', nodetype=int, create_using=nx.Graph())
+    elif ext == 'txt':
+        return nx.read_edgelist(file_path, nodetype=int, create_using=nx.Graph())
+    else:
+        raise ValueError("Unsupported file format. Use txt, csv, or gml.")
+
+def critical_threshold(G):
+    """Compute the percolation threshold critical point."""
+    degree_list = []
+    for _, d in G.degree():
+        degree_list.append(d)
+    degs = np.array(degree_list)
+
+    k_avg = np.mean(degs) if len(degs) > 0 else 0
+    k2_avg = np.mean(np.square(degs)) if len(degs) > 0 else 0
+    thr = k2_avg / k_avg if k_avg > 0 else np.inf
+    print(f"⟨k⟩ = {k_avg:.4f}, ⟨k²⟩ = {k2_avg:.4f}, Critical threshold ⟨k²⟩/⟨k⟩ = {thr:.4f}")
+    return thr
+
+def avg_path_and_diameter(G):
+    if not nx.is_connected(G):
+        print("Graph is not connected. Using the largest connected component (LCC).")
+        comp = max(nx.connected_components(G), key=len)
+        Gc = G.subgraph(comp).copy()
+    else:
+        Gc = G
+
+    if Gc.number_of_nodes() <= 1:
+        print("Component too small to compute path stats.")
+        return np.nan, np.nan
+
+    try:
+        apl = nx.average_shortest_path_length(Gc)
+        diam = nx.diameter(Gc)
+        print(f"Average shortest path length (LCC): {apl:.4f}, Diameter (LCC): {diam}")
+        if apl < 6:
+            print("→ APL < 6: Consistent with 'Six Degrees of Separation'.")
+        else:
+            print("→ APL ≥ 6: Not consistent with 'Six Degrees of Separation'.")
+        return apl, diam
+    except Exception as e:
+        print("Error computing path/diameter:", e)
+        return np.nan, np.nan
+
+def visualize_graph(G, title="Graph", node_size=50, with_labels=False):
+    plt.figure(figsize=(6,6))
+    if G.number_of_nodes() > 500:
+        node_size = 10
+    pos = nx.spring_layout(G, iterations=50)
+    nx.draw(G, pos, node_size=node_size, with_labels=with_labels, width=0.5)
+    plt.title(title)
+    plt.show()
+
+def plot_degree_distribution(G, bins=30, title="Degree Distribution", show_cumulative=False):
+    plt.figure(figsize=(8,5))
+    degree_list = []
+    for _, d in G.degree():
+        degree_list.append(d)
+    degs = degree_list
+
+    plt.hist(degs, bins=bins, density=True, alpha=0.7, label="Empirical deg")
+    plt.xlabel("Degree")
+    plt.ylabel("Probability density")
+    plt.title(title)
+    plt.legend()
+    plt.show()
+
+    if show_cumulative:
+        unique, counts = np.unique(degs, return_counts=True)
+        probs = counts / counts.sum()
+        ccdf = 1 - np.cumsum(probs) + probs
+        plt.figure(figsize=(6,4))
+        plt.loglog(unique, ccdf, 'o-')
+        plt.xlabel("Degree k")
+        plt.ylabel("P(K ≥ k)")
+        plt.title("Complementary Cumulative Degree Distribution (CCDF)")
+        plt.show()
+
+def compare_with_normal_uniform(G, bins=20):
+    degree_list = []
+    for _, d in G.degree():
+        degree_list.append(d)
+    degs = np.array(degree_list)
+
+    mu, sigma = degs.mean(), degs.std()
+    dmin, dmax = degs.min(), degs.max()
+    n = len(degs)
+
+    normal_sample = np.random.normal(loc=mu, scale=sigma if sigma>0 else 1, size=n)
+    uniform_sample = np.random.uniform(low=dmin, high=dmax, size=n)
+
+    plt.figure(figsize=(8,6))
+    plt.hist(degs, bins=bins, density=True, alpha=0.6, label="Empirical")
+    plt.hist(normal_sample, bins=bins, density=True, alpha=0.5, label=f"Normal (μ={mu:.2f},σ={sigma:.2f})")
+    plt.hist(uniform_sample, bins=bins, density=True, alpha=0.5, label=f"Uniform [{dmin},{dmax}]")
+    plt.xlabel("Degree")
+    plt.ylabel("Density")
+    plt.title("Degree Distribution: Empirical vs Normal & Uniform")
+    plt.legend()
+    plt.show()
+
+def analyze_power_law_fit(G):
+    print("\n--- Power-Law Fit Analysis ---")
+    degree_list = []
+    for _, d in G.degree():
+        degree_list.append(d)
+    degrees = np.array(degree_list)
+    
+    unique, counts = np.unique(degrees, return_counts=True)
+    p_k = counts / len(degrees)
+
+    # We fit to the tail of the distribution (k > 0) on a log-log scale
+    mask = (unique > 0) & (p_k > 0)
+    if np.sum(mask) > 1:
+        log_k = np.log(unique[mask])
+        log_p = np.log(p_k[mask])
+        
+        result = linregress(log_k, log_p)
+        gamma = -result.slope
+        r2 = result.rvalue ** 2
+        
+        print(f"Power-law exponent (gamma): {gamma:.4f}")
+        print(f"R² for power-law fit: {r2:.4f}")
+        if r2 > 0.85: # Using a slightly more lenient threshold
+            print("→ The degree distribution shows a good fit to a power-law.")
+        else:
+            print("→ The degree distribution does not show a strong fit to a power-law.")
+    else:
+        print("Insufficient data for a meaningful power-law fit.")
+    
+def full_report(G, name="Graph"):
+    print(f"\n--- REPORT FOR: {name} ---")
+    print(f"Nodes: {G.number_of_nodes()}, Edges: {G.number_of_edges()}")
+    
+    degree_list = []
+    for _, d in G.degree():
+        degree_list.append(d)
+    degs = np.array(degree_list)
+    print(f"Average degree: {np.mean(degs):.4f}")
+    
+    avg_clustering = nx.average_clustering(G)
+    print(f"Average clustering coefficient: {avg_clustering:.4f}")
+    
+    critical_threshold(G)
+    avg_path_and_diameter(G)
+    
+    if G.number_of_nodes() <= 1000:
+        visualize_graph(G, title=f"{name} visualization")
+    
+    plot_degree_distribution(G, bins=30, title=f"{name} Degree Distribution", show_cumulative=True)
+    compare_with_normal_uniform(G, bins=30)
+    
+    if name=="Config Model":
+        analyze_power_law_fit(G)
+
+def generate_powerlaw_configuration(n, gamma):
+    seq_gen = nx.utils.powerlaw_sequence(n, gamma)
+    seq = []
+    for x in seq_gen:
+        seq.append(max(1, int(round(x))))
+        
+    if sum(seq) % 2 == 1:
+        seq[np.random.randint(0, n)] += 1
+    
+    G_multi = nx.configuration_model(seq, create_using=None)
+    G = nx.Graph(G_multi) 
+    G.remove_edges_from(nx.selfloop_edges(G))
+    return G
+
+def main():
+    mode = 'config'
+    
+    N = 500      # number of nodes
+    avg_k = 6    # target average degree
+    p = avg_k / (N - 1)  # for ER
+    m = int(avg_k / 2)   # for BA (avg_k ≈ 2*m)
+    k = avg_k    # for WS
+    beta = 0.1   # rewiring prob for WS
+    gamma = 2.5  # exponent for power-law configuration model
+
+    if mode == "load":
+        try:
+            filepath = "/network.txt"
+            G = load_graph_auto(filepath)
+            full_report(G, name=f"Loaded from {os.path.basename(filepath)}")
+        except FileNotFoundError:
+            print("Error: File not found ")
+        except Exception as e:
+            print(f"An error occurred: {e}")
+    elif mode == "er":
+        G = nx.erdos_renyi_graph(N, p)
+        full_report(G, name="ER")
+    elif mode == "ws":
+        G = nx.watts_strogatz_graph(N, k, beta)
+        full_report(G, name="WS")
+    elif mode == "ba":
+        G = nx.barabasi_albert_graph(N, m)
+        full_report(G, name="BA")
+    elif mode == "config":
+        G = generate_powerlaw_configuration(N, gamma)
+        full_report(G, name="Config Model")
+    else:
+        print("Unknown mode specified.")
+
+if __name__ == "__main__":
+    main()

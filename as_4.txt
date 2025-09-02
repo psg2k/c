@@ -1,0 +1,90 @@
+import networkx as nx 
+import random 
+import matplotlib.pyplot as plt 
+from collections import deque
+import numpy as np 
+
+def is_directed_graph(G):
+    return G.is_directed()
+
+def generate_powerlaw_configuration(n, gamma, ensure_simple=True):
+    seq = nx.utils.powerlaw_sequence(n, gamma)
+    seq = [max(1, int(round(x))) for x in seq]
+    if sum(seq) % 2 == 1:
+        seq[np.random.randint(0, n)] += 1
+    G_multi = nx.configuration_model(seq, create_using=None)
+    if ensure_simple:
+        G = nx.Graph(G_multi)  # removes parallel edges, keeps self-loops as edges (we remove them)
+        G.remove_edges_from(nx.selfloop_edges(G))
+        return G
+    else:
+        return G_multi    
+    
+def simulate_sandpile(G, steps=2000):
+    """Sandpile avalanche model: bucket capacity = node degree.
+       Returns list of avalanche sizes (number of toppled nodes) per perturbation.
+    """
+    # Work with a simple graph structure for neighbors
+    G_use = G.to_undirected() if is_directed_graph(G) else G
+    buckets = {n: max(1, G_use.degree(n)) for n in G_use.nodes()}  # bucket size at least 1
+    grains = {n: 0 for n in G_use.nodes()}
+    avalanches = []
+
+    nodes_list = list(G_use.nodes())
+    for t in range(steps):
+        i = random.choice(nodes_list)
+        grains[i] += 1
+        unstable = deque([i]) if grains[i] >= buckets[i] else deque()
+        toppled = set()
+        while unstable:
+            u = unstable.popleft()
+            if grains[u] >= buckets[u]:
+                toppled.add(u)
+                num = grains[u]
+                grains[u] = 0
+                neighbors = list(G_use.neighbors(u))
+                if len(neighbors) == 0:
+                    continue
+                # distribute equally (integer division) and random remainder distribution
+                per = num // len(neighbors)
+                rem = num % len(neighbors)
+                for nb in neighbors:
+                    grains[nb] += per
+                # distribute remainder to random neighbors
+                for r in range(rem):
+                    nb = random.choice(neighbors)
+                    grains[nb] += 1
+                for nb in neighbors:
+                    if grains[nb] >= buckets[nb] and nb not in toppled:
+                        unstable.append(nb)
+        if len(toppled) > 0:
+            avalanches.append(len(toppled))
+    return avalanches
+def plot_avalanche_sizes(avalanche_list, title="Avalanche size distribution"):
+    if len(avalanche_list) == 0:
+        print("No avalanches recorded.")
+        return
+    plt.figure(figsize=(7,5))
+    plt.hist(avalanche_list, bins=30, density=True, log=True)
+    plt.xscale('log')
+    plt.yscale('log')
+    plt.xlabel("Avalanche size")
+    plt.ylabel("Probability (log scale)")
+    plt.title(title)
+    plt.show()
+
+# Programming Assignment 4: Sandpile on ER vs Scale-free
+N = 1000  # smaller for speed in exam environment
+avg_k = 2
+p = avg_k / (N - 1)
+G_er = nx.er(N, p)
+aval_er = simulate_sandpile(G_er, steps=2000)
+print(f"ER mean avalanche size: {np.mean(aval_er) if len(aval_er)>0 else 0:.3f}")
+plot_avalanche_sizes(aval_er, title=f"ER avalanches N={N}, <k>={avg_k}")
+
+# Scale-free via configuration
+seq = generate_powerlaw_configuration(N, gamma=2.5, ensure_simple=True)
+G_sf = seq  # function returned a graph
+aval_sf = simulate_sandpile(G_sf, steps=2000)
+print(f"SF mean avalanche size: {np.mean(aval_sf) if len(aval_sf)>0 else 0:.3f}")
+plot_avalanche_sizes(aval_sf, title=f"SF avalanches N={N}, <k>={avg_k}")

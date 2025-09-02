@@ -1,0 +1,71 @@
+import networkx as nx 
+import matplotlib.pyplot as plt 
+import numpy as np 
+
+def is_directed_graph(G):
+    return G.is_directed()
+
+def simulate_attack(G, criterion='degree', fractions=np.linspace(0,0.5,11), directed=False):
+    """Simulate removal of fraction f of nodes ranked by criterion (degree or clustering).
+       Returns list of normalized giant component sizes for each fraction f.
+    """
+    G0 = G.copy()
+    N = G0.number_of_nodes()
+    sizes = []
+    if criterion == 'degree':
+        if directed:
+            # use total degree for ranking
+            nodes_sorted = sorted(G0.nodes(), key=lambda n: (G0.in_degree(n) + G0.out_degree(n)), reverse=True)
+        else:
+            nodes_sorted = sorted(G0.nodes(), key=lambda n: G0.degree(n), reverse=True)
+    elif criterion == 'clustering':
+        cl = nx.clustering(G0.to_undirected()) if directed else nx.clustering(G0)
+        nodes_sorted = sorted(G0.nodes(), key=lambda n: cl.get(n, 0), reverse=True)
+    else:
+        raise ValueError("criterion must be 'degree' or 'clustering'")
+
+    for f in fractions:
+        k = int(np.round(f * N))
+        Gtemp = G0.copy()
+        remove_nodes = nodes_sorted[:k]
+        Gtemp.remove_nodes_from(remove_nodes)
+        if Gtemp.number_of_nodes() == 0:
+            sizes.append(0.0)
+        else:
+            if is_directed_graph(Gtemp):
+                comp = max(nx.weakly_connected_components(Gtemp), key=len) if nx.number_weakly_connected_components(Gtemp) > 0 else set()
+            else:
+                comp = max(nx.connected_components(Gtemp), key=len) if nx.number_connected_components(Gtemp) > 0 else set()
+            sizes.append(len(comp) / N)
+    return sizes
+
+def plot_attack_results(fractions, sizes_degree, sizes_clustering, title="Attack simulation"):
+    plt.figure(figsize=(7,5))
+    plt.plot(fractions, sizes_degree, 'o-', label='Remove by degree')
+    plt.plot(fractions, sizes_clustering, 's-', label='Remove by clustering')
+    plt.xlabel("Fraction nodes removed")
+    plt.ylabel("Normalized giant component size")
+    plt.legend()
+    plt.title(title)
+    plt.grid(True)
+    plt.show()
+N = 10000
+print("Generating config model (power-law, γ=2.5) ...")
+degrees = nx.utils.powerlaw_sequence(N, 2.5)
+seq = [max(1, int(round(x))) for x in degrees]
+if sum(seq) % 2 == 1: seq[np.random.randint(0, N)] += 1
+G_config = nx.configuration_model(seq)
+G_config = nx.Graph(G_config)
+G_config.remove_edges_from(nx.selfloop_edges(G_config))
+fractions = np.linspace(0, 0.5, 11)
+sizes_deg = simulate_attack(G_config, 'degree', fractions)
+sizes_clu = simulate_attack(G_config, 'clustering', fractions)
+print("Config model attack results (degree vs clustering):", sizes_deg, sizes_clu)
+plot_attack_results(fractions, sizes_deg, sizes_clu, title="Config model attack")
+
+        # Hierarchical (powerlaw_cluster_graph)
+print("Generating hierarchical model ...")
+G_hier = nx.powerlaw_cluster_graph(N, m=4, p=0.1)
+sizes_deg_h = simulate_attack(G_hier, 'degree', fractions)
+sizes_clu_h = simulate_attack(G_hier, 'clustering', fractions)
+plot_attack_results(fractions, sizes_deg_h, sizes_clu_h, title="Hierarchical model attack")

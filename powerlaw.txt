@@ -1,0 +1,30 @@
+import powerlaw
+import networkx as nx 
+import numpy as np 
+import matplotlib.pyplot as plt 
+
+def generate_powerlaw_configuration(n, gamma, ensure_simple=True):
+    seq = nx.utils.powerlaw_sequence(n, gamma)
+    seq = [max(1, int(round(x))) for x in seq]
+    if sum(seq) % 2 == 1:
+        seq[np.random.randint(0, n)] += 1
+    G_multi = nx.configuration_model(seq, create_using=None)
+    if ensure_simple:
+        G = nx.Graph(G_multi) 
+        G.remove_edges_from(nx.selfloop_edges(G))
+        return G
+    else:
+        return G_multi
+    
+G = generate_powerlaw_configuration(1000, gamma=2.5)
+degs = [d for _, d in G.degree()]
+
+fit = powerlaw.Fit(degs)
+print(f"Estimated alpha: {fit.alpha:.2f}")
+print(f"xmin: {fit.xmin}")
+
+# Plot
+fit.plot_ccdf(label="Empirical CCDF")
+fit.power_law.plot_ccdf(label="Power law fit")
+plt.legend()
+plt.show()

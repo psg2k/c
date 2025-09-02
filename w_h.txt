@@ -1,0 +1,38 @@
+import networkx as nx
+import random
+import matplotlib.pyplot as plt
+
+def generate_watts_strogatz_graph(n, k, p):
+    if k % 2 != 0:
+        raise ValueError("k must be even")
+
+    G = nx.Graph()
+    G.add_nodes_from(range(n))
+
+    # Create ring lattice
+    for i in range(n):
+        for j in range(1, k // 2 + 1):
+            G.add_edge(i, (i + j) % n)
+            G.add_edge(i, (i - j) % n)
+
+    # Rewire edges
+    for u in range(n):
+        neighbors = list(G.neighbors(u))
+        for v in neighbors:
+            if v > u:  # Avoid duplicates
+                if random.random() < p:
+                    G.remove_edge(u, v)
+                    possible_w = set(range(n)) - {u} - set(G.neighbors(u))
+                    if possible_w:
+                        w = random.choice(list(possible_w))
+                        G.add_edge(u, w)
+
+    return G
+
+# Generate a graph with 10 nodes, each connected to 4 neighbors, rewiring prob 0.1
+graph = generate_watts_strogatz_graph(10, 4, 0.1)
+print("Nodes:", graph.nodes())
+print("Edges:", graph.edges())
+
+nx.draw(graph, with_labels=True)
+plt.show()

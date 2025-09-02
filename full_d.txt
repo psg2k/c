@@ -1,0 +1,161 @@
+import networkx as nx
+import os 
+import numpy as np 
+import matplotlib.pyplot as plt 
+import pandas as pd 
+
+def load_graph_auto(path):
+    """Loads a directed graph from various file formats."""
+    ext = os.path.splitext(path)[1].lower()
+    G = None
+    if ext == ".gml":
+        G = nx.read_gml(path)
+    elif ext == ".csv":
+        df = pd.read_csv(path)
+        if df.shape[1] >= 2:
+            src, tgt = df.columns[0], df.columns[1]
+            # Always create a directed graph
+            G = nx.from_pandas_edgelist(df, source=src, target=tgt, create_using=nx.DiGraph())
+        else:
+            raise ValueError("CSV must have at least two columns (source, target).")
+    elif ext in [".txt", ".edgelist"]:
+        G = nx.read_edgelist(path, data=False, create_using=nx.DiGraph())
+    elif ext == ".adjlist":
+        G = nx.read_adjlist(path, create_using=nx.DiGraph())
+    else:
+        raise ValueError(f"Unsupported file format: {ext}")
+    
+    print(f"Loaded {ext}: nodes={G.number_of_nodes()}, edges={G.number_of_edges()}")
+    return G
+
+def critical_threshold(G):
+    """Compute the percolation threshold using total degree."""
+    degs = np.array([G.in_degree(n) + G.out_degree(n) for n in G.nodes()])
+    k_avg = np.mean(degs) if len(degs) > 0 else 0
+    k2_avg = np.mean(np.square(degs)) if len(degs) > 0 else 0
+    thr = k2_avg / k_avg if k_avg > 0 else np.inf
+    print(f"⟨k⟩ = {k_avg:.4f}, ⟨k²⟩ = {k2_avg:.4f}, Critical threshold ⟨k²⟩/⟨k⟩ = {thr:.4f}")
+    return thr
+
+def avg_path_and_diameter(G):
+    """Compute path stats on the largest weakly connected component."""
+    if not nx.is_weakly_connected(G):
+        print("Graph is not weakly connected. Using the largest weakly connected component (LWCC).")
+        comp = max(nx.weakly_connected_components(G), key=len)
+        Gc = G.subgraph(comp).copy()
+    else:
+        Gc = G
+
+    if Gc.number_of_nodes() <= 1:
+        print("Component too small to compute path stats.")
+        return np.nan, np.nan
+
+    try:
+        # For a general distance measure, calculate on the undirected version of the component
+        Gc_undir = Gc.to_undirected()
+        apl = nx.average_shortest_path_length(Gc_undir)
+        diam = nx.diameter(Gc_undir)
+        print(f"Average shortest path length (LWCC): {apl:.4f}, Diameter (LWCC): {diam}")
+        if apl < 6:
+            print("→ APL < 6: Consistent with 'Six Degrees of Separation'.")
+        else:
+            print("→ APL ≥ 6: Not consistent with 'Six Degrees of Separation'.")
+        return apl, diam
+    except Exception as e:
+        print("Error computing path/diameter:", e)
+        return np.nan, np.nan
+
+def visualize_graph(G, title="Graph", node_size=50, with_labels=False):
+    plt.figure(figsize=(6,6))
+    if G.number_of_nodes() > 500:
+        node_size = 10
+    pos = nx.spring_layout(G, iterations=50)
+    # NetworkX automatically draws arrows for DiGraphs
+    nx.draw(G, pos, node_size=node_size, with_labels=with_labels, width=0.5, arrowsize=10)
+    plt.title(title)
+    plt.show()
+
+def plot_degree_distribution(G, bins=30, title="Degree Distribution", show_cumulative=False):
+    plt.figure(figsize=(8,5))
+    # For directed graphs, the total degree (in + out) is often analyzed
+    degs = [G.in_degree(n) + G.out_degree(n) for n in G.nodes()]
+
+    plt.hist(degs, bins=bins, density=True, alpha=0.7, label="Empirical Total Degree")
+    plt.xlabel("Total Degree (in + out)")
+    plt.ylabel("Probability density")
+    plt.title(title)
+    plt.legend()
+    plt.show()
+
+    if show_cumulative:
+        unique, counts = np.unique(degs, return_counts=True)
+        probs = counts / counts.sum()
+        ccdf = 1 - np.cumsum(probs) + probs  # P(K >= k)
+        plt.figure(figsize=(6,4))
+        plt.loglog(unique, ccdf, 'o-')
+        plt.xlabel("Total Degree k")
+        plt.ylabel("P(K ≥ k)")
+        plt.title("Complementary Cumulative Degree Distribution (CCDF)")
+        plt.show()
+
+def compare_with_normal_uniform(G, bins=20):
+    degs = np.array([G.in_degree(n) + G.out_degree(n) for n in G.nodes()])
+    mu, sigma = degs.mean(), degs.std()
+    dmin, dmax = degs.min(), degs.max()
+    n = len(degs)
+
+    normal_sample = np.random.normal(loc=mu, scale=sigma if sigma>0 else 1, size=n)
+    uniform_sample = np.random.uniform(low=dmin, high=dmax, size=n)
+
+    plt.figure(figsize=(8,6))
+    plt.hist(degs, bins=bins, density=True, alpha=0.6, label="Empirical")
+    plt.hist(normal_sample, bins=bins, density=True, alpha=0.5, label=f"Normal (μ={mu:.2f},σ={sigma:.2f})")
+    plt.hist(uniform_sample, bins=bins, density=True, alpha=0.5, label=f"Uniform [{dmin},{dmax}]")
+    plt.xlabel("Total Degree")
+    plt.ylabel("Density")
+    plt.title("Degree Distribution: Empirical vs Normal & Uniform")
+    plt.legend()
+    plt.show()
+    
+def full_report(G, name="Graph"):
+    print(f"\n--- REPORT FOR (DIRECTED): {name} ---")
+    print(f"Nodes: {G.number_of_nodes()}, Edges: {G.number_of_edges()}")
+    
+    indeg = [d for _, d in G.in_degree()]
+    outdeg = [d for _, d in G.out_degree()]
+    print(f"Average in-degree: {np.mean(indeg):.4f}, Average out-degree: {np.mean(outdeg):.4f}")
+    
+    # Clustering is typically measured on the undirected version of a directed graph
+    avg_clustering = nx.average_clustering(G.to_undirected())
+    print(f"Average clustering coefficient: {avg_clustering:.4f}")
+    
+    critical_threshold(G)
+    avg_path_and_diameter(G)
+    
+    if G.number_of_nodes() <= 1000:
+        visualize_graph(G, title=f"{name} visualization")
+    
+    plot_degree_distribution(G, bins=30, title=f"{name} Degree Distribution", show_cumulative=True)
+    compare_with_normal_uniform(G, bins=30)
+
+# --- Main Execution ---
+
+# Choose a mode to generate a graph: "er" or "sf" (scale-free)
+mode = 'sf'
+
+N = 500      # number of nodes
+avg_k = 4    # target average degree
+p = avg_k / (N - 1)  # for ER
+
+if mode == "er":
+    # Use gnp_random_graph for the directed version of Erdős-Rényi
+    G = nx.gnp_random_graph(N, p, directed=True)
+    full_report(G, name=f"Directed ER (N={N}, p={p:.3f})")
+
+elif mode == "sf":
+    # Use scale_free_graph which generates a directed graph by default
+    G = nx.scale_free_graph(N)
+    full_report(G, name=f"Directed Scale-Free (N={N})")
+
+else:
+    print("Unknown mode specified. Choose 'er' or 'sf'.")
